@@ -1,118 +1,92 @@
 import streamlit as st
 import requests
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
 
-# Page Configuration
-st.set_page_config(page_title="Proact AI Productivity Suite", page_icon="🚀", layout="wide")
+st.set_page_config(page_title="Proact AI Suite", page_icon="🚀", layout="wide")
 
-# Custom CSS for a professional look
-st.markdown("""
-    <style>
-    .main { background-color: #0e1117; }
-    .stTabs [data-baseweb="tab-list"] { gap: 24px; }
-    .stTabs [data-baseweb="tab"] { height: 50px; white-space: pre-wrap; background-color: #161b22; border-radius: 5px; color: white; }
-    .stTabs [aria-selected="true"] { background-color: #238636; border-bottom: 2px solid white; }
-    </style>
-    """, unsafe_allow_html=True)
-
-# --- 1. SESSION STATE (Ensures data doesn't disappear) ---
+# --- 1. SESSION STATE ---
 if 'tasks' not in st.session_state:
     st.session_state.tasks = []
 if 'habits' not in st.session_state:
-    st.session_state.habits = {"Exercise": 0, "Deep Work": 0, "Learning": 0}
+    st.session_state.habits = {"Exercise": 0, "Deep Work": 0}
 
-# --- 2. SIDEBAR (Voice & Goals) ---
-with st.sidebar:
-    st.title("🎙️ Proact Voice")
-    if st.button("Tap to Speak"):
-        st.info("Listening for commands...") # Integration point for Voice
-    
-    st.divider()
-    st.header("🔥 Habit Streaks")
-    for habit, streak in st.session_state.habits.items():
-        st.write(f"{habit}: {'🔥' * streak if streak > 0 else '❄️ (0 days)'}")
-    
-    if st.button("Log Exercise"): st.session_state.habits["Exercise"] += 1; st.rerun()
+st.title("🚀 Proact: Flexible AI Productivity")
 
-# --- 3. MAIN INTERFACE ---
-st.title("🚀 Proact: Your AI Productivity Companion")
-st.write(f"Today is {datetime.now().strftime('%A, %B %d, %Y')}")
+# --- 2. MAIN TABS ---
+tab1, tab2, tab3 = st.tabs(["🎯 Task Master", "📅 Smart Schedule", "🧠 AI Coach"])
 
-# Create Tabs for the Example Features
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🎯 Prioritization", 
-    "📅 Smart Schedule", 
-    "🧠 AI Coach", 
-    "🏗️ Goal Planner",
-    "🏁 Daily Review"
-])
-
-# --- TAB 1: INTELLIGENT PRIORITIZATION ---
+# --- TAB 1: TASK MASTER (Now with Time Selection) ---
 with tab1:
-    st.subheader("Intelligent Task Prioritization")
+    st.subheader("Intelligent Task Entry")
     with st.form("add_task_form"):
-        col1, col2, col3 = st.columns([3, 1, 1])
-        t_name = col1.text_input("What needs to be done?")
-        t_imp = col2.select_slider("Importance", options=range(1, 11), value=5)
-        t_urg = col3.select_slider("Urgency", options=range(1, 11), value=5)
-        if st.form_submit_button("Add Task"):
-            st.session_state.tasks.append({"id": str(len(st.session_state.tasks)), "title": t_name, "importance": t_imp, "urgency": t_urg})
-            st.rerun()
+        col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
+        t_name = col1.text_input("Task Name")
+        t_imp = col2.select_slider("Importance", options=range(1, 11), value=8)
+        t_dur = col3.number_input("Duration (Hrs)", 0.5, 5.0, 1.0, step=0.5)
+        
+        # NEW: User chooses their own timing
+        t_choice = col4.selectbox("Timing", ["AI Suggested", "Manual Time"])
+        manual_time = None
+        if t_choice == "Manual Time":
+            manual_time = st.time_input("Choose Start Time", value=datetime.strptime("09:00", "%H:%M").time())
+
+        if st.form_submit_button("Add Task to My Day"):
+            st.session_state.tasks.append({
+                "id": str(len(st.session_state.tasks)),
+                "title": t_name,
+                "importance": t_imp,
+                "duration": t_dur,
+                "manual_start": manual_time.strftime("%H:%M") if manual_time else None
+            })
+            st.success(f"Added: {t_name}")
 
     if st.session_state.tasks:
-        st.write("### Current Task List")
-        st.table(pd.DataFrame(st.session_state.tasks))
-        if st.button("🤖 Run AI Prioritization Engine"):
-            # This calls your backend/prioritizer_api.py
-            try:
-                res = requests.post("http://localhost:8000/prioritize", json=st.session_state.tasks)
-                st.write("### AI Recommended Priorities")
-                st.json(res.json())
-            except:
-                st.error("Error: Ensure prioritizer_api.py is running on port 8000.")
+        st.write("### Today's Tasks")
+        df = pd.DataFrame(st.session_state.tasks)
+        st.dataframe(df[["title", "importance", "duration", "manual_start"]], use_container_width=True)
 
-# --- TAB 2: SCHEDULING & CALENDAR ---
+# --- TAB 2: SMART SCHEDULE (Logic Update) ---
 with tab2:
-    st.subheader("AI-Powered Scheduling Assistance")
-    st.info("📅 Calendar Integration: Connected to Google Calendar")
-    if st.button("Generate Optimized Time Blocks"):
-        st.success("Analysis Complete: 3 Deep Work blocks identified for tomorrow.")
-        schedule = [
-            {"Time": "08:00 - 10:00", "Activity": "Deep Work: Project Proposal", "Energy": "High"},
-            {"Time": "11:00 - 12:00", "Activity": "Email Batching", "Energy": "Low"},
-            {"Time": "14:00 - 15:30", "Activity": "Exercise & Reset", "Energy": "Medium"}
-        ]
-        st.table(pd.DataFrame(schedule))
+    st.subheader("Your Personalized Daily Plan")
+    
+    if not st.session_state.tasks:
+        st.warning("Please add tasks in Task Master first.")
+    else:
+        if st.button("Generate My Optimized Schedule"):
+            # Logic: We prioritize manual times first, then fit AI tasks around them
+            schedule = []
+            
+            # Sort: Manual tasks first, then others by importance
+            sorted_tasks = sorted(st.session_state.tasks, key=lambda x: (x['manual_start'] is None, x['importance']), reverse=False)
+            
+            # Start the day at 08:00 AM unless the first manual task is earlier
+            current_cursor = datetime.strptime("08:00", "%H:%M")
+            
+            for task in sorted_tasks:
+                if task['manual_start']:
+                    start_time = datetime.strptime(task['manual_start'], "%H:%M")
+                    # Conflict Warning
+                    if start_time < current_cursor and len(schedule) > 0:
+                        st.error(f"⚠️ Conflict: **{task['title']}** overlaps with previous task! Consider moving it.")
+                else:
+                    start_time = current_cursor
+                
+                end_time = start_time + timedelta(hours=task['duration'])
+                
+                schedule.append({
+                    "Time": f"{start_time.strftime('%H:%M')} - {end_time.strftime('%H:%M')}",
+                    "Task": task['title'],
+                    "Type": "User Defined" if task['manual_start'] else "AI Optimized"
+                })
+                
+                # Move the cursor to after this task
+                current_cursor = end_time + timedelta(minutes=15) # 15 min buffer
 
-# --- TAB 3: ANALYST & COACH ---
+            st.table(pd.DataFrame(schedule))
+            st.info("💡 **Proact Tip:** You chose specific times for some tasks. I have filled the gaps with your high-priority items.")
+
+# --- TAB 3: COACH ---
 with tab3:
-    st.subheader("Personalized Productivity Recommendations")
-    col1, col2 = st.columns(2)
-    col1.metric("Efficiency Score", "84%", "+5%")
-    col2.metric("Burnout Risk", "Low", "Stable")
-    st.markdown("""
-    **💡 AI Coach Insights:**
-    - You are most productive between **9:00 AM and 11:30 AM**.
-    - Your focus drops after 2 hours of coding; try a **15-minute walk** at 3:00 PM.
-    - You've missed your Exercise goal 2 days in a row. Let's do a 10-minute session today.
-    """)
-
-# --- TAB 4: AUTONOMOUS PLANNING ---
-with tab4:
-    st.subheader("Autonomous Task Planning & Execution")
-    goal = st.text_input("Enter a complex goal:", "Launch my Portfolio Website")
-    if st.button("Break Down Goal into Milestones"):
-        st.write("### 🏗️ Project Blueprint")
-        st.write("- [ ] **Phase 1:** Selection of tech stack and wireframing.")
-        st.write("- [ ] **Phase 2:** Content writing and asset collection.")
-        st.write("- [ ] **Phase 3:** Deployment to Vercel/Netlify.")
-
-# --- TAB 5: DAILY REVIEW ---
-with tab5:
-    st.subheader("End-of-Day Review")
-    st.write("How did today go?")
-    st.text_area("Notes/Wins")
-    if st.button("Complete Day & Update Streaks"):
-        st.balloons()
-        st.success("Day logged! See you tomorrow.")  
+    st.write("Coach is analyzing your preferences...")
+    st.metric("Schedule Flexibility", "High", "User-led")
