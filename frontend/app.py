@@ -1,202 +1,180 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta, time
-import streamlit.components.v1 as components
-import re
 
-# --- 1. PAGE CONFIG & THEME ---
-st.set_page_config(page_title="Power-Play AI OS", page_icon="🚀", layout="wide")
+# --- PAGE CONFIG ---
+st.set_page_config(page_title="Proact Productivity", page_icon="📈", layout="wide")
 
-# Modern Dark UI Styling
+# --- CUSTOM THEME & CSS ---
 st.markdown("""
     <style>
     .main { background-color: #0e1117; color: white; }
-    .stTabs [data-baseweb="tab-list"] { gap: 10px; }
-    .stTabs [data-baseweb="tab"] { height: 50px; background-color: #161b22; border-radius: 8px; color: white; border: none; }
+    .stTabs [data-baseweb="tab-list"] { gap: 24px; }
+    .stTabs [data-baseweb="tab"] { height: 50px; background-color: #161b22; border-radius: 5px; color: white; }
     .stTabs [aria-selected="true"] { background-color: #ff4b4b !important; }
-    .card { background-color: #1c2128; padding: 20px; border-radius: 12px; border: 1px solid #30363d; margin-bottom: 10px; }
-    .streak-font { color: #ff4b4b; font-weight: bold; font-size: 18px; }
-    footer {visibility: hidden;}
+    .task-card { background-color: #1c2128; padding: 15px; border-radius: 10px; border-left: 5px solid #ff4b4b; margin-bottom: 10px; }
+    .done-task { opacity: 0.5; text-decoration: line-through; }
+    .habit-row { display: flex; justify-content: space-between; align-items: center; background: #161b22; padding: 10px; border-radius: 5px; margin-bottom: 5px; }
     </style>
     """, unsafe_allow_html=True)
 
-# --- 2. SESSION STATE MANAGEMENT ---
-if 'tasks' not in st.session_state: st.session_state.tasks = []
-if 'habits' not in st.session_state: st.session_state.habits = []
-if 'goals' not in st.session_state: st.session_state.goals = []
-if 'auto_mode' not in st.session_state: st.session_state.auto_mode = False
-if 'voice_text' not in st.session_state: st.session_state.voice_text = ""
+# --- INITIALIZE SESSION STATE ---
+if 'tasks' not in st.session_state:
+    st.session_state.tasks = []
+if 'habits' not in st.session_state:
+    st.session_state.habits = [{"name": "Morning Meditation", "streak": 5}, {"name": "Deep Work (2h)", "streak": 12}]
 
-# --- 3. CORE AI LOGIC (Integrated Backend) ---
-def run_ai_engine(tasks, auto_mode):
-    results = []
-    for t in tasks:
-        # Energy Mapping
-        energy = "High (Morning)" if t['importance'] >= 8 else "Medium (Afternoon)" if t['importance'] >= 5 else "Low (Evening)"
-        
-        # Autonomous Decomposition
-        sub_tasks = []
-        if auto_mode and t['duration'] > 2:
-            sub_tasks = [
-                {"title": f"Setup: {t['title']}", "dur": 0.5},
-                {"title": f"Deep Work: {t['title']}", "dur": t['duration'] - 1.0},
-                {"title": f"Cleanup: {t['title']}", "dur": 0.5}
-            ]
-        
-        results.append({
-            "id": t['id'],
-            "title": t['title'],
-            "score": t['importance'] * 1.5,
-            "window": energy,
-            "subs": sub_tasks,
-            "duration": t['duration']
-        })
-    return sorted(results, key=lambda x: x['score'], reverse=True)
-
-# --- 4. VOICE COMMAND PARSER ---
-def parse_voice_command(text):
-    text = text.lower()
-    # Pattern: "Add task [name] for [number] hour"
-    task_match = re.search(r"add task (.+) for (\d+) hour", text)
-    if task_match:
-        name, dur = task_match.groups()
-        st.session_state.tasks.append({"id": str(len(st.session_state.tasks)), "title": name.strip(), "importance": 7, "duration": float(dur)})
-        return f"Added task: {name}"
-
-    # Pattern: "Add habit [name]"
-    habit_match = re.search(r"add habit (.+)", text)
-    if habit_match:
-        name = habit_match.group(1)
-        st.session_state.habits.append({"name": name.strip(), "streak": 0, "done": False})
-        return f"Added habit: {name}"
-    
-    return "Command not recognized. Try: 'Add task [name] for [n] hour'"
-
-# --- 5. DYNAMIC CALENDAR & SIDEBAR ---
+# --- DYNAMIC DATE ---
 now = datetime.now()
-day_name = now.strftime("%A")
-date_full = now.strftime("%B %d, %Y")
+display_date = now.strftime("%A, %B %d, %Y")
 
+# --- SIDEBAR: SETTINGS & HABITS ---
 with st.sidebar:
-    st.title("🛡️ Power-Play AI")
-    st.session_state.auto_mode = st.toggle("Autonomous AI Mode", value=st.session_state.auto_mode)
-    user_start_time = st.time_input("Daily Start Time", value=time(8, 0))
+    st.title("⚙️ Proact Control")
+    st.write(f"📅 **{display_date}**")
     
     st.divider()
-    st.subheader("🎙️ Voice Assistant")
+    st.subheader("Daily Settings")
+    start_time = st.time_input("Daily Start Time", value=time(8, 0))
     
-    # Replacement for st.components.v1.html using iframe approach for voice
-    # This JS bridge sends the transcript back to Streamlit via a hidden button click simulation
-    voice_component = """
-    <div style="text-align:center;">
-        <button id="mic_btn" style="background:#ff4b4b; border:none; border-radius:50%; width:60px; height:60px; cursor:pointer; font-size:24px;">🎙️</button>
-        <p id="msg" style="color:#8b949e; font-family:sans-serif; font-size:12px; margin-top:10px;">Click to speak</p>
-    </div>
-    <script>
-        const btn = document.getElementById('mic_btn');
-        const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
-        recognition.lang = 'en-US';
-        
-        btn.onclick = () => { recognition.start(); document.getElementById('msg').innerText = "Listening..."; };
-        
-        recognition.onresult = (event) => {
-            const text = event.results[0][0].transcript;
-            window.parent.postMessage({type: 'streamlit:setComponentValue', value: text}, '*');
-            document.getElementById('msg').innerText = "Sent: " + text;
-        };
-    </script>
-    """
-    # Using the newer st.components.v1.html but ensuring it's encapsulated correctly
-    voice_data = components.html(voice_component, height=130)
+    st.divider()
+    st.subheader("🔥 Habit Streaks")
     
-    # Process Voice Input
-    voice_input = st.text_input("Manual Command Override / Voice Result", key="voice_receiver")
-    if voice_input:
-        msg = parse_voice_command(voice_input)
-        st.toast(msg)
-
-# --- 6. MAIN INTERFACE ---
-st.title(f"🚀 Your AI-Optimized {day_name}")
-st.caption(f"📅 {date_full} | 24-Hour Scheduling Active")
-
-tab1, tab2, tab3 = st.tabs(["📅 Execution Plan", "🔥 Habits Tracker", "🎯 Long-Term Goals"])
-
-# --- TAB 1: SCHEDULE ---
-with tab1:
-    with st.expander("➕ Add Task Manually"):
-        c1, c2, c3 = st.columns([3, 1, 1])
-        t_name = c1.text_input("Task Name")
-        t_imp = c2.slider("Importance", 1, 10, 7)
-        t_dur = c3.number_input("Duration (Hrs)", 0.5, 12.0, 1.0)
-        if st.button("Add Task"):
-            st.session_state.tasks.append({"id": str(len(st.session_state.tasks)), "title": t_name, "importance": t_imp, "duration": t_dur})
+    # Manage Habits
+    with st.expander("Edit Habits"):
+        new_habit = st.text_input("New Habit Name")
+        if st.button("Add Habit") and new_habit:
+            st.session_state.habits.append({"name": new_habit, "streak": 0})
+            st.rerun()
+        
+    for idx, habit in enumerate(st.session_state.habits):
+        col_h1, col_h2 = st.columns([3, 1])
+        col_h1.write(f"{habit['name']} (🔥 {habit['streak']})")
+        if col_h2.button("🗑️", key=f"del_{idx}"):
+            st.session_state.habits.pop(idx)
             st.rerun()
 
-    if st.session_state.tasks:
-        if st.button("🚀 Generate AI Schedule"):
-            optimized = run_ai_engine(st.session_state.tasks, st.session_state.auto_mode)
-            curr = datetime.combine(now.date(), user_start_time)
-            schedule_data = []
+# --- MAIN INTERFACE ---
+st.title("📈 Proact AI Productivity")
+tab1, tab2, tab3 = st.tabs(["🎯 Task Master", "📅 Smart Schedule", "🧠 AI Coach"])
 
-            for item in optimized:
-                if item['subs']:
-                    for s in item['subs']:
-                        start = curr.strftime("%H:%M")
-                        curr += timedelta(hours=s['dur'])
-                        schedule_data.append({"Time": f"{start} - {curr.strftime('%H:%M')}", "Task": f"➔ {s['title']}", "Energy": item['window']})
-                else:
-                    start = curr.strftime("%H:%M")
-                    curr += timedelta(hours=item['duration'])
-                    schedule_data.append({"Time": f"{start} - {curr.strftime('%H:%M')}", "Task": item['title'], "Energy": item['window']})
-                curr += timedelta(minutes=15) # 15 min buffer
-
-            st.table(pd.DataFrame(schedule_data))
+# --- TAB 1: TASK MASTER ---
+with tab1:
+    st.header("Intelligent Task Entry")
+    
+    # Task Entry Form
+    with st.container():
+        c1, c2, c3 = st.columns([3, 1, 1])
+        t_name = c1.text_input("What is the task name?", placeholder="e.g., Financial Audit")
+        t_duration_val = c2.number_input("Duration", min_value=5, value=30, step=5)
+        t_unit = c3.selectbox("Unit", ["mins", "hours"])
         
-        # Delete Tasks
-        with st.expander("🗑️ Manage Tasks"):
-            for i, t in enumerate(st.session_state.tasks):
-                if st.button(f"Delete {t['title']}", key=f"del_{i}"):
-                    st.session_state.tasks.pop(i)
+        if st.button("Add Task to List"):
+            if t_name:
+                # Convert duration to minutes
+                total_mins = t_duration_val * 60 if t_unit == "hours" else t_duration_val
+                st.session_state.tasks.append({
+                    "id": len(st.session_state.tasks),
+                    "name": t_name,
+                    "duration": total_mins,
+                    "done": False
+                })
+                st.rerun()
+
+    st.divider()
+    
+    # Current Task List
+    st.subheader("Current Task List")
+    if not st.session_state.tasks:
+        st.info("No tasks added yet. Start by entering a task above.")
+    else:
+        # Sort so completed tasks go to bottom
+        sorted_tasks = sorted(st.session_state.tasks, key=lambda x: x['done'])
+        
+        for idx, task in enumerate(st.session_state.tasks):
+            # Checkbox logic
+            status_class = "done-task" if task['done'] else ""
+            with st.container():
+                col_t1, col_t2, col_t3 = st.columns([4, 1, 1])
+                col_t1.markdown(f"<div class='task-card {status_class}'><b>{task['name']}</b> ({task['duration']} mins)</div>", unsafe_allow_html=True)
+                
+                # Mark as Done toggle
+                if col_t2.button("Mark Done" if not task['done'] else "Undo", key=f"check_{task['id']}"):
+                    task['done'] = not task['done']
+                    st.rerun()
+                
+                # Delete task
+                if col_t3.button("Delete", key=f"delete_{task['id']}"):
+                    st.session_state.tasks.pop(idx)
                     st.rerun()
 
-# --- TAB 2: HABITS ---
+# --- TAB 2: SMART SCHEDULE ---
 with tab2:
-    st.header("Daily Habits")
-    h_col1, h_col2 = st.columns([2, 1])
-    with h_col1:
-        new_h = st.text_input("Add Habit (e.g., Meditate)")
-    if st.button("Add Habit") and new_h:
-        st.session_state.habits.append({"name": new_h, "streak": 0, "done": False})
-        st.rerun()
+    st.header("Daily Timeline")
+    st.caption(f"Schedule starting at {start_time.strftime('%H:%M')}")
+    
+    active_tasks = [t for t in st.session_state.tasks if not t['done']]
+    
+    if not active_tasks:
+        st.warning("Please add active tasks in Task Master to generate a schedule.")
+    else:
+        if st.button("🪄 Generate Optimized Schedule"):
+            # Schedule Logic
+            current_cursor = datetime.combine(now.date(), start_time)
+            schedule_list = []
+            
+            for task in active_tasks:
+                start_str = current_cursor.strftime("%H:%M")
+                current_cursor += timedelta(minutes=task['duration'])
+                end_str = current_cursor.strftime("%H:%M")
+                
+                schedule_list.append({
+                    "Time Block": f"{start_str} - {end_str}",
+                    "Task": task['name'],
+                    "Duration": f"{task['duration']} mins"
+                })
+                # Auto-add 15 min buffer
+                current_cursor += timedelta(minutes=15)
+                
+            st.table(pd.DataFrame(schedule_list))
+            st.success("Schedule generated with 15-minute buffers between tasks.")
 
-    for idx, h in enumerate(st.session_state.habits):
-        with st.container():
-            st.markdown(f"""<div class='card'><b>{h['name']}</b> | Streak: <span class='streak-font'>{h['streak']} days</span></div>""", unsafe_allow_html=True)
-            c1, c2, c3 = st.columns([1,1,1])
-            if c1.button("✅ Done", key=f"done_{idx}"):
-                st.session_state.habits[idx]['streak'] += 1
-                st.session_state.habits[idx]['done'] = True
-                st.toast("Habit Logged!")
-            if c2.button("✏️ Edit", key=f"edit_{idx}"):
-                st.session_state.habits[idx]['name'] = st.text_input("New Name", value=h['name'])
-            if c3.button("🗑️ Delete", key=f"h_del_{idx}"):
-                st.session_state.habits.pop(idx)
-                st.rerun()
-
-# --- TAB 3: GOALS ---
+# --- TAB 3: AI COACH ---
 with tab3:
-    st.header("Long-Term Goals")
-    g_name = st.text_input("Goal Name")
-    g_date = st.date_input("Target Date")
-    if st.button("Add Goal"):
-        st.session_state.goals.append({"name": g_name, "date": str(g_date), "progress": 0})
-        st.rerun()
-
-    for idx, g in enumerate(st.session_state.goals):
-        with st.container():
-            st.markdown(f"""<div class='card'><b>{g['name']}</b><br>Target: {g['date']}</div>""", unsafe_allow_html=True)
-            prog = st.slider("Progress", 0, 100, g['progress'], key=f"g_prog_{idx}")
-            st.session_state.goals[idx]['progress'] = prog
-            if st.button("Delete Goal", key=f"g_del_{idx}"):
-                st.session_state.goals.pop(idx)
-                st.rerun()
+    st.header("AI Personalized Insights")
+    
+    active_tasks = [t for t in st.session_state.tasks if not t['done']]
+    completed_tasks = [t for t in st.session_state.tasks if t['done']]
+    
+    if not st.session_state.tasks:
+        st.write("I need more data! Add some tasks to get coaching insights.")
+    else:
+        # Logic for Insights
+        total_mins = sum(t['duration'] for t in active_tasks)
+        deep_work_tasks = [t for t in active_tasks if t['duration'] >= 90]
+        
+        col_c1, col_c2 = st.columns(2)
+        
+        with col_c1:
+            st.metric("Total Active Load", f"{total_mins} mins")
+            st.metric("Completed Tasks", len(completed_tasks))
+            
+        with col_c2:
+            st.metric("Deep Work Blocks", len(deep_work_tasks))
+            progress = (len(completed_tasks) / len(st.session_state.tasks)) * 100
+            st.write(f"**Day Progress:** {progress:.0f}%")
+            st.progress(progress / 100)
+            
+        st.divider()
+        st.subheader("Coach Recommendations")
+        
+        if total_mins > 480: # 8 hours
+            st.error("⚠️ Overload Warning: Your current schedule exceeds 8 hours of active work. Consider moving some tasks to tomorrow to prevent burnout.")
+        elif total_mins < 120 and not completed_tasks:
+            st.info("💡 Light Load: You have extra capacity today. Is there a goal milestone you can work on?")
+            
+        if not deep_work_tasks and active_tasks:
+            st.warning("⚡ Productivity Tip: None of your current tasks are 'Deep Work' (90+ mins). If you are working on something complex, consider combining sub-tasks into a larger focus block.")
+            
+        if completed_tasks:
+            st.success(f"🎉 Momentum: You've finished {len(completed_tasks)} tasks already! Use this energy to tackle your hardest remaining task now.")
