@@ -1,7 +1,3 @@
-fastapi
-uvicorn
-pydantic
 streamlit
-requests
 pandas
 datetime
